@@ -466,7 +466,17 @@ class PlantPhotoManager(TkinterDnD.Tk):
         self.geometry("1050x700")
         self.minsize(950, 620)
 
-       
+        self.edit_species_var = tk.StringVar()
+        self.edit_feature_var = tk.StringVar()
+        self.edit_loc_var = tk.StringVar()
+        self.edit_date_var = tk.StringVar()
+        self.edit_topaz_var = tk.IntVar()
+        self.edit_raw_var = tk.StringVar()
+        self.edit_processed_var = tk.StringVar()
+        # Extras if you use them:
+        self.edit_gbif_var = tk.StringVar()
+        self.edit_size_var = tk.StringVar()
+        self.edit_other_var = tk.StringVar()
         # -------------------------------
         # Setup empty maps; will load immediately
         # -------------------------------
@@ -515,28 +525,50 @@ class PlantPhotoManager(TkinterDnD.Tk):
         except Exception:
             return []
 
-    def load_selected_entry(self, event=None):
-        sel = self.edit_results_list.curselection()
-        if not sel:
+    def load_selected_entry(self, event):
+        """Triggered when an item in the search results listbox is clicked."""
+        selection = self.edit_results_list.curselection()
+        if not selection:
             return
 
-        entry_text = self.edit_results_list.get(sel[0])
-        pk = entry_text.split("|")[0].strip()
+        # 1. Get the string from the listbox (e.g., "42 | Quercus alba | ...")
+        raw_text = self.edit_results_list.get(selection[0])
+        if "|" not in raw_text:
+            return
 
-        conn = sqlite3.connect(DB_FILE)
+        # 2. Extract the ID
+        entry_id = raw_text.split("|")[0].strip()
+        self.current_edit_id = entry_id
+
+        # 3. Fetch from DB
+        conn = sqlite3.connect(self.db_file)
+        
+        # --- THE FIX IS THIS LINE BELOW ---
+        conn.row_factory = sqlite3.Row 
+        # ----------------------------------
+        
         c = conn.cursor()
-        c.execute("SELECT * FROM photos WHERE id=?", (pk,))
+        c.execute("SELECT * FROM photos WHERE id = ?", (entry_id,))
         row = c.fetchone()
         conn.close()
 
-        if not row:
-            return
-
-        # Populate edit fields (adjust names to match your vars)
-        self.edit_species_var.set(row["species"])
-        self.edit_date_var.set(row["date_taken"] or "")
-        self.edit_feature_var.set(row["main_feature"] or "")
-
+        if row:
+            # Now row["column_name"] will work!
+            try:
+                self.edit_species_var.set(row["species"] if row["species"] else "")
+                self.edit_feature_var.set(row["main_feature"] if row["main_feature"] else "")
+                self.edit_loc_var.set(row["location"] if row["location"] else "")
+                self.edit_date_var.set(row["date_taken"] if row["date_taken"] else "")
+                
+                # Handle boolean for Topaz
+                self.edit_topaz_var.set(bool(row["used_topaz"]))
+                
+                self.edit_raw_var.set(row["raw_paths"] if row["raw_paths"] else "")
+                self.edit_processed_var.set(row["processed_path"] if row["processed_path"] else "")
+                
+                print(f"[DEBUG] Loaded entry {entry_id} into edit fields.")
+            except Exception as e:
+                print(f"[ERROR] Failed to map database row to variables: {e}")
     def add_feature_to_hierarchy(self, feature_name: str, parent_id: int = None):
         """
         Ensure a feature_name exists in feature_mappings. Return its id.
@@ -804,11 +836,10 @@ class PlantPhotoManager(TkinterDnD.Tk):
         search_frame.pack(fill="x", padx=10, pady=5)
 
         ttk.Label(search_frame, text="Species:").grid(row=0, column=0, sticky="w")
-        self.edit_species_var = tk.StringVar()
+        # NOTE: We use the variable initialized in __init__
         ttk.Entry(search_frame, textvariable=self.edit_species_var).grid(row=0, column=1, padx=5, sticky="ew")
 
         ttk.Label(search_frame, text="Date Taken:").grid(row=0, column=2, sticky="w")
-        self.edit_date_var = tk.StringVar()
         ttk.Entry(search_frame, textvariable=self.edit_date_var).grid(row=0, column=3, padx=5, sticky="ew")
 
         ttk.Button(search_frame, text="Search", command=self.search_entries).grid(row=0, column=4, padx=5)
@@ -822,6 +853,7 @@ class PlantPhotoManager(TkinterDnD.Tk):
 
         self.edit_results_list = tk.Listbox(results_frame, height=8)
         self.edit_results_list.pack(side="left", fill="both", expand=True)
+        # This triggers the loading of data into the fields below
         self.edit_results_list.bind("<<ListboxSelect>>", self.load_selected_entry)
 
         scrollbar = ttk.Scrollbar(results_frame, orient="vertical", command=self.edit_results_list.yview)
@@ -832,47 +864,43 @@ class PlantPhotoManager(TkinterDnD.Tk):
         fields_frame = ttk.LabelFrame(self.edit_tab, text="Edit Metadata / Associated Images")
         fields_frame.pack(fill="both", expand=True, padx=10, pady=5)
 
-        # Species
+        # Species - Linked to self.edit_species_var
         ttk.Label(fields_frame, text="Species:").grid(row=0, column=0, sticky="w")
-        self.edit_species_entry = ttk.Entry(fields_frame)
+        self.edit_species_entry = ttk.Entry(fields_frame, textvariable=self.edit_species_var)
         self.edit_species_entry.grid(row=0, column=1, sticky="ew", padx=5)
 
-        # Main Feature
+        # Main Feature - Linked to self.edit_feature_var
         ttk.Label(fields_frame, text="Main Feature:").grid(row=1, column=0, sticky="w")
-        self.edit_feature_entry = ttk.Entry(fields_frame)
+        self.edit_feature_entry = ttk.Entry(fields_frame, textvariable=self.edit_feature_var)
         self.edit_feature_entry.grid(row=1, column=1, sticky="ew", padx=5)
 
-        # Location
+        # Location - Linked to self.edit_location_var
         ttk.Label(fields_frame, text="Location:").grid(row=2, column=0, sticky="w")
-        self.edit_location_entry = ttk.Entry(fields_frame)
+        self.edit_location_entry = ttk.Entry(fields_frame, textvariable=self.edit_loc_var)
         self.edit_location_entry.grid(row=2, column=1, sticky="ew", padx=5)
 
-        # Date Taken
+        # Date Taken - Linked to self.edit_date_var
         ttk.Label(fields_frame, text="Date Taken:").grid(row=3, column=0, sticky="w")
-        self.edit_date_entry = ttk.Entry(fields_frame)
+        self.edit_date_entry = ttk.Entry(fields_frame, textvariable=self.edit_date_var)
         self.edit_date_entry.grid(row=3, column=1, sticky="ew", padx=5)
 
         # Used Topaz
         ttk.Label(fields_frame, text="Used Topaz:").grid(row=4, column=0, sticky="w")
-        self.edit_topaz_var = tk.BooleanVar()
         ttk.Checkbutton(fields_frame, variable=self.edit_topaz_var).grid(row=4, column=1, sticky="w", padx=5)
 
         # Raw Files
         ttk.Label(fields_frame, text="Raw Files:").grid(row=5, column=0, sticky="w")
-        self.edit_raw_var = tk.StringVar()
         ttk.Entry(fields_frame, textvariable=self.edit_raw_var, state="readonly").grid(row=5, column=1, sticky="ew", padx=5)
         ttk.Button(fields_frame, text="Add/Change Raw Files", command=self.browse_edit_raw).grid(row=5, column=2, padx=5)
 
         # Processed File
         ttk.Label(fields_frame, text="Processed File:").grid(row=6, column=0, sticky="w")
-        self.edit_processed_var = tk.StringVar()
         ttk.Entry(fields_frame, textvariable=self.edit_processed_var, state="readonly").grid(row=6, column=1, sticky="ew", padx=5)
         ttk.Button(fields_frame, text="Select Processed File", command=self.browse_edit_processed).grid(row=6, column=2, padx=5)
 
         # Save Changes Button
         ttk.Button(fields_frame, text="Save Changes", command=self.save_edited_entry).grid(row=7, column=0, columnspan=3, pady=10)
 
-        # Make the fields expand nicely
         fields_frame.columnconfigure(1, weight=1)
 
     # --- Major Mappings Tab ---
@@ -1443,17 +1471,21 @@ class PlantPhotoManager(TkinterDnD.Tk):
 
     def search_entries(self):
         """Search the database for matching entries based on the search fields."""
-        # Clear previous results
+        # 1. Clear previous results and reset the selection tracking
         self.edit_results_list.delete(0, tk.END)
+        if hasattr(self, "current_edit_id"):
+            del self.current_edit_id 
 
+        # 2. Grab search terms from the variables we linked in the build_edit_tab
         species = self.edit_species_var.get().strip()
         date_taken = self.edit_date_var.get().strip()
-        feature = self.edit_feature_var.get().strip()  # 🔹 NEW
+        feature = self.edit_feature_var.get().strip()
 
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
 
-        query = "SELECT id, species, date_taken FROM photos WHERE 1=1"
+        # We select more fields so we can show a better summary in the listbox
+        query = "SELECT id, species, date_taken, main_feature FROM photos WHERE 1=1"
         params = []
 
         if species:
@@ -1465,27 +1497,44 @@ class PlantPhotoManager(TkinterDnD.Tk):
             params.append(f"%{date_taken}%")
 
         if feature:
-            features = get_feature_and_descendants(conn, feature)
-
-            placeholders = ",".join("?" for _ in features)
-            query += f" AND main_feature IN ({placeholders})"
-            params.extend(features)
+            # Using your recursive helper to find child features (e.g., 'Leaf' under 'Vegetative')
+            try:
+                features = self.get_descendant_feature_names(feature)
+                if features:
+                    placeholders = ",".join("?" for _ in features)
+                    query += f" AND main_feature IN ({placeholders})"
+                    params.extend(features)
+                else:
+                    # Fallback to direct LIKE search if no hierarchy is found
+                    query += " AND main_feature LIKE ?"
+                    params.append(f"%{feature}%")
+            except Exception as e:
+                print(f"[DEBUG] Hierarchy search failed, falling back to simple search: {e}")
+                query += " AND main_feature LIKE ?"
+                params.append(f"%{feature}%")
 
         c.execute(query, params)
         rows = c.fetchall()
         conn.close()
 
-        for row in rows:
-            self.edit_results_list.insert(
-                tk.END,
-                f"{row[0]} | {row[1]} | {row[2]}"
-            )
+        # 3. Populate Listbox with a clean, readable format
+        if not rows:
+            self.edit_results_list.insert(tk.END, "No matching entries found.")
+        else:
+            for row in rows:
+                # Format: ID | Species | Date | Feature
+                display_text = f"{row[0]} | {row[1]} | {row[2]} | {row[3]}"
+                self.edit_results_list.insert(tk.END, display_text)
 
     def browse_edit_raw(self):
-        """Select new raw files for the entry."""
-        files = filedialog.askopenfilenames(title="Select Raw Files", filetypes=[("Camera RAW", "*.CR2 *.NEF *.ARW *.DNG *.RAF")])
+        """Select one or more raw files for the entry being edited."""
+        files = filedialog.askopenfilenames(
+            title="Select Raw Files", 
+            filetypes=[("Raw Files", "*.ARW *.CR2 *.NEF *.DNG *.ORF"), ("All Files", "*.*")]
+        )
         if files:
-            self.edit_raw_var.set(";".join(files))
+            # Join paths with a comma so the entry box shows them all
+            self.edit_raw_var.set(",".join(files))
 
     def browse_edit_processed(self):
         """Select a processed file for the entry."""
@@ -1511,32 +1560,124 @@ class PlantPhotoManager(TkinterDnD.Tk):
 
 
     def save_edited_entry(self):
-        """Save the edited metadata and file paths back to the database."""
-        if not hasattr(self, "current_edit_id"):
-            messagebox.showwarning("No Selection", "Please select an entry to edit.")
+        """
+        Updates the DB record by calling shared internal functions to handle 
+        file ingestion, naming, and hierarchy updates.
+        """
+        if not hasattr(self, "current_edit_id") or not self.current_edit_id:
+            messagebox.showwarning("No Selection", "Please select an entry from the search results first.")
             return
 
-        species = self.edit_species_entry.get().strip()
-        feature = self.edit_feature_entry.get().strip()
-        location = self.edit_location_entry.get().strip()
-        date_taken = self.edit_date_entry.get().strip()
-        used_topaz = int(self.edit_topaz_var.get())
-        raw_paths = self.edit_raw_var.get()
-        processed_file = self.edit_processed_var.get()
+        import os
 
-        conn = sqlite3.connect(DB_FILE)
+        # --- 1. GATHER UI DATA ---
+        new_species = self.edit_species_var.get().strip()
+        new_feature = self.edit_feature_var.get().strip()
+        new_loc = self.edit_location_var.get().strip()
+        new_date = self.edit_date_var.get().strip()
+        new_topaz = int(self.edit_topaz_var.get())
+        
+        ui_processed_path = self.edit_processed_var.get().strip()
+        ui_raw_string = self.edit_raw_var.get().strip()
+
+        # --- 2. FETCH CURRENT STATE FOR COMPARISON ---
+        conn = sqlite3.connect(self.db_file)
+        conn.row_factory = sqlite3.Row
         c = conn.cursor()
-        c.execute("""
-            UPDATE photos
-            SET species=?, main_feature=?, location=?, date_taken=?, used_topaz=?, raw_paths=?, processed_filename=?
-            WHERE id=?
-        """, (species, feature, location, date_taken, used_topaz, raw_paths, processed_file, self.current_edit_id))
-        conn.commit()
-        conn.close()
+        c.execute("SELECT processed_path, raw_paths FROM photos WHERE id=?", (self.current_edit_id,))
+        old_record = c.fetchone()
+        
+        if not old_record:
+            messagebox.showerror("Error", "Record not found.")
+            conn.close()
+            return
 
-        messagebox.showinfo("Saved", "Entry updated successfully.")
-        self.search_entries()  # refresh list after update
+        db_processed_path = old_record['processed_path']
+        db_raw_paths = old_record['raw_paths'] or ""
 
+        # --- 3. GENERATE METADATA CODES ---
+        # Reusing your existing logic for filename generation
+        new_fname_base, spec_code, feat_code, loc_code = gen_compact_filename(
+            species=new_species, 
+            date_taken=new_date,
+            feat=new_feature, 
+            loc=new_loc, 
+            used_topaz=bool(new_topaz)
+        )
+        
+        # --- 4. PROCESSED FILE MANAGEMENT ---
+        final_processed_path = db_processed_path
+        
+        # Scenario: User selected a NEW file from outside
+        if ui_processed_path and ui_processed_path != db_processed_path:
+            # Reuses your existing copy function
+            final_processed_path = self.copy_processed_image(ui_processed_path, new_fname_base)
+            
+            # Cleanup: Delete the OLD managed file since it's been replaced
+            if db_processed_path and os.path.exists(db_processed_path):
+                if os.path.abspath(PROCESSED_DIR) in os.path.abspath(db_processed_path):
+                    try: os.remove(db_processed_path)
+                    except Exception as e: print(f"Cleanup error: {e}")
+
+        # Scenario: Metadata changed, same file (Rename)
+        elif db_processed_path and os.path.exists(db_processed_path):
+            ext = os.path.splitext(db_processed_path)[1]
+            target_path = os.path.join(PROCESSED_DIR, new_fname_base + ext)
+            if os.path.abspath(db_processed_path) != os.path.abspath(target_path):
+                try:
+                    os.rename(db_processed_path, target_path)
+                    final_processed_path = target_path
+                except Exception as e:
+                    print(f"Rename error: {e}")
+
+        # --- 5. RAW FILE MANAGEMENT ---
+        ui_raw_list = [p.strip() for p in ui_raw_string.split(",") if p.strip()]
+        db_raw_list = [p.strip() for p in db_raw_paths.split(",") if p.strip()]
+        
+        # Filter for truly new raw files (not already in our managed folder)
+        new_raws_to_copy = [p for p in ui_raw_list if os.path.abspath(RAW_DIR) not in os.path.abspath(p)]
+        existing_raws = [p for p in ui_raw_list if os.path.abspath(RAW_DIR) in os.path.abspath(p)]
+
+        # Reuse your existing raw copy function for the new files
+        copied_raws = self.copy_raw_files(new_raws_to_copy) if new_raws_to_copy else []
+        final_raw_list = existing_raws + copied_raws
+        final_raw_string = ",".join(final_raw_list)
+
+        # Cleanup: Delete old raw files that were removed from the UI list
+        for old_raw in db_raw_list:
+            if old_raw not in final_raw_list:
+                if os.path.exists(old_raw) and os.path.abspath(RAW_DIR) in os.path.abspath(old_raw):
+                    try: os.remove(old_raw)
+                    except Exception as e: print(f"Raw cleanup error: {e}")
+
+        # --- 6. UPDATE DATABASE & HIERARCHIES ---
+        try:
+            c.execute("""
+                UPDATE photos SET 
+                    species=?, species_code=?, main_feature=?, feature_code=?,
+                    location=?, location_code=?, date_taken=?, used_topaz=?,
+                    processed_filename=?, processed_path=?, raw_paths=?, raw_attached=?
+                WHERE id=?
+            """, (
+                new_species, spec_code, new_feature, feat_code,
+                new_loc, loc_code, new_date, new_topaz,
+                os.path.basename(final_processed_path), final_processed_path, 
+                final_raw_string, 1 if final_raw_list else 0,
+                self.current_edit_id
+            ))
+            conn.commit()
+            
+            # Reusing your hierarchy update functions
+            if new_feature: self.add_feature_to_hierarchy(new_feature)
+            if new_loc: self.add_location_to_hierarchy(new_loc)
+            
+            messagebox.showinfo("Success", f"Entry {self.current_edit_id} updated and files synced.")
+            self.search_entries() # Refresh UI
+            
+        except Exception as e:
+            messagebox.showerror("Database Error", f"Update failed: {e}")
+        finally:
+            conn.close()
 
     def browse_file(self):
         """Open a file dialog to select an image, update the entry and preview."""
@@ -1555,7 +1696,78 @@ class PlantPhotoManager(TkinterDnD.Tk):
             except Exception as e:
                 messagebox.showerror("Error", f"Could not open image:\n{e}")
 
+    def delete_entry(self):
+        """
+        Permanently deletes the database record and removes all associated 
+        managed physical files from the processed and raw directories.
+        """
+        if not hasattr(self, "current_edit_id") or not self.current_edit_id:
+            messagebox.showwarning("No Selection", "Please select an entry to delete.")
+            return
 
+        confirm = messagebox.askyesno("Confirm Delete", 
+            f"Are you sure you want to delete Entry ID: {self.current_edit_id}?\n\n"
+            "This will permanently remove the database record and the managed images from your folders.")
+        
+        if not confirm:
+            return
+
+        # 1. Fetch paths before we remove the record from the DB
+        conn = sqlite3.connect(self.db_file)
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+        c.execute("SELECT processed_path, raw_paths FROM photos WHERE id=?", (self.current_edit_id,))
+        row = c.fetchone()
+
+        if row:
+            proc_path = row['processed_path']
+            # Convert comma-separated string back to a list
+            raw_list = [p.strip() for p in row['raw_paths'].split(",") if p.strip()] if row['raw_paths'] else []
+
+            # 2. Delete the Processed Image
+            if proc_path and os.path.exists(proc_path):
+                # Guard: Only delete if it is actually inside your managed PROCESSED_DIR
+                if os.path.abspath(PROCESSED_DIR) in os.path.abspath(proc_path):
+                    try:
+                        os.remove(proc_path)
+                    except Exception as e:
+                        print(f"[DEBUG] Error deleting processed file: {e}")
+
+            # 3. Delete the Raw Images
+            for r_path in raw_list:
+                if r_path and os.path.exists(r_path):
+                    # Guard: Only delete if it is actually inside your managed RAW_DIR
+                    if os.path.abspath(RAW_DIR) in os.path.abspath(r_path):
+                        try:
+                            os.remove(r_path)
+                        except Exception as e:
+                            print(f"[DEBUG] Error deleting raw file {r_path}: {e}")
+
+        # 4. Remove the record from the database
+        try:
+            c.execute("DELETE FROM photos WHERE id=?", (self.current_edit_id,))
+            conn.commit()
+            
+            messagebox.showinfo("Deleted", f"Entry {self.current_edit_id} and its associated files have been removed.")
+            
+            # 5. Reset UI state
+            self.current_edit_id = None
+            self.search_entries()  # Refresh the listbox to show the entry is gone
+            
+            # Clear the variables so the Edit fields go blank
+            self.edit_species_var.set("")
+            self.edit_feature_var.set("")
+            self.edit_location_var.set("")
+            self.edit_date_var.set("")
+            self.edit_raw_var.set("")
+            self.edit_processed_var.set("")
+            self.edit_topaz_var.set(0)
+            
+        except Exception as e:
+            messagebox.showerror("Database Error", f"Failed to delete record: {e}")
+        finally:
+            conn.close()
+            
     def browse_processed(self):
         p = filedialog.askopenfilename(title="Select processed image",
                                     filetypes=[("Images", "*.jpg *.jpeg *.png *.tif *.tiff *.bmp"), ("All files", "*.*")])
@@ -1882,6 +2094,7 @@ class PlantPhotoManager(TkinterDnD.Tk):
     # ---------------------
     # Search Tab
     # ---------------------
+
     def build_search_tab(self):
         frm = self.search_frame
         topfrm = ttk.Frame(frm, padding=8)
@@ -1924,6 +2137,8 @@ class PlantPhotoManager(TkinterDnD.Tk):
         # Results Treeview
         cols = ("id", "species", "date_taken", "main_feature", "used_topaz", "processed_filename", "raw_attached", "raw_mode")
         self.res_tree = ttk.Treeview(midfrm, columns=cols, show="headings", selectmode="browse")
+        # This links the Treeview selection to the Edit logic
+        self.res_tree.bind("<<TreeviewSelect>>", self.load_selected_to_edit)
         widths = {"id":60, "species":160, "date_taken":100, "main_feature":140, "used_topaz":80, "processed_filename":260, "raw_attached":100, "raw_mode":100}
         for c in cols:
             self.res_tree.heading(c, text=c.replace("_", " ").title())
@@ -1938,6 +2153,46 @@ class PlantPhotoManager(TkinterDnD.Tk):
         ttk.Button(bottomfrm, text="Open Processed", command=self.open_selected_processed).pack(side="right", padx=6)
         ttk.Button(bottomfrm, text="Open Raw Folder / Files", command=self.open_selected_raw_folder).pack(side="right", padx=6)
         ttk.Button(bottomfrm, text="Export Results CSV", command=self.export_search_csv).pack(side="right", padx=6)
+
+    def load_selected_to_edit(self, event=None):
+            """Populates the Edit tab fields with data from the selected search result."""
+            selection = self.res_tree.selection()
+            if not selection:
+                return
+
+            # 1. Extract the ID from the Treeview
+            item_values = self.res_tree.item(selection[0], "values")
+            entry_id = item_values[0]
+            self.current_edit_id = entry_id  # Critical for the UPDATE query
+
+            # 2. Fetch full record from DB (since Treeview doesn't show all 18 columns)
+            conn = sqlite3.connect(self.db_file)
+            conn.row_factory = sqlite3.Row  # Access by column name
+            c = conn.cursor()
+            c.execute("SELECT * FROM photos WHERE id = ?", (entry_id,))
+            row = c.fetchone()
+            conn.close()
+
+            if not row:
+                return
+
+            # 3. Fill the Edit Variables (Match these names to your UI Variables)
+            self.edit_species_var.set(row['species'] or "")
+            self.edit_feature_var.set(row['main_feature'] or "")
+            self.edit_loc_var.set(row['location'] or "")
+            self.edit_date_var.set(row['date_taken'] or "")
+            self.edit_topaz_var.set(row['used_topaz'])
+            self.edit_raw_var.set(row['raw_paths'] or "")
+            self.edit_processed_var.set(row['processed_path'] or "")
+            
+            # If you have these extra fields in your Edit UI:
+            if hasattr(self, "edit_gbif_var"): self.edit_gbif_var.set(row['gbif_link'] or "")
+            if hasattr(self, "edit_size_var"): self.edit_size_var.set(row['subject_size'] or "")
+            if hasattr(self, "edit_other_var"): self.edit_other_var.set(row['other_features'] or "")
+
+            # 4. Switch to the Edit Tab automatically (Optional but helpful)
+            # self.notebook.select(self.edit_tab_index) 
+            messagebox.showinfo("Loaded", f"Entry {entry_id} loaded into Edit fields.")
 
     def reset_search(self):
         self.s_search.set("")
